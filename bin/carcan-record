@@ -6,6 +6,10 @@
 # silent for CARCAN_IDLE_TIMEOUT_MS (car asleep / ignition off for a while).
 #
 # Files: $CARCAN_DATA_DIR/trips/s<session>_<first frame UTC>_<iface>.log.zst
+# The log is cut into chunks of CARCAN_CHUNK bytes; each chunk is appended as a
+# complete zstd frame and synced to disk, so a power cut loses at most the last
+# chunk (a plain zstd stream would lose everything it has not flushed yet).
+#
 # Format: candump log format (-L), zstd compressed; replay with
 #   zstdcat FILE | canplayer -I -   or read with python-can's CanutilsLogReader.
 #
@@ -22,6 +26,7 @@ LISTEN_ONLY=${CAN_LISTEN_ONLY:-on}
 IDLE_MS=${CARCAN_IDLE_TIMEOUT_MS:-60000}
 MIN_FREE_MB=${CARCAN_MIN_FREE_MB:-500}
 ZSTD_LEVEL=${CARCAN_ZSTD_LEVEL:-3}
+CHUNK=${CARCAN_CHUNK:-256K}
 
 TRIPS_DIR=$DATA_DIR/trips
 log() { echo "$IFACE: $*"; }
@@ -56,13 +61,17 @@ ensure_space() {
 }
 
 # Give a finished recording its final name (from the first frame's timestamp),
-# or delete it if no frame was received. $2 = optional name suffix.
+# or delete it if no frame was received. $2 = "_partial" for power-cut leftovers,
+# whose last zstd frame may be cut off: those are re-compressed into a valid file.
 finalize() {
   local part=$1 suffix=${2:-} first ts stamp sess final
   first=$(zstdcat -q "$part" 2>/dev/null | head -n1)
   if [[ -z $first ]]; then
     rm -f "$part"
     return
+  fi
+  if [[ $suffix == _partial ]]; then
+    zstdcat -q "$part" 2>/dev/null | zstd -q -"$ZSTD_LEVEL" > "$part.fixed" && mv "$part.fixed" "$part"
   fi
   ts=${first#(}; ts=${ts%%.*}
   stamp=$(date -u -d "@$ts" +%Y%m%dT%H%M%SZ)
@@ -94,7 +103,8 @@ while (( stop == 0 )); do
   ensure_space
   part="$TRIPS_DIR/${SESS}_${IFACE}.rec.part"
 
-  zstd -q -"$ZSTD_LEVEL" -c < "$fifo" > "$part" &
+  printf -v qpart '%q' "$part"
+  split -C "$CHUNK" -a 8 --filter="zstd -q -$ZSTD_LEVEL >> $qpart && sync $qpart" < "$fifo" &
   zpid=$!
   candump -L -T "$IDLE_MS" "$IFACE" > "$fifo" &
   child=$!
@@ -106,9 +116,11 @@ while (( stop == 0 )); do
   child=0
   wait "$zpid"
 
-  done_part="$part.$(date +%s%N)"
-  mv "$part" "$done_part"
-  finalize "$done_part" &
+  if [[ -e $part ]]; then        # no file at all if no frame was received
+    done_part="$part.$(date +%s%N)"
+    mv "$part" "$done_part"
+    finalize "$done_part" &
+  fi
 
   if (( stop == 0 && rc != 0 )); then
     log "candump exited with code $rc, retrying"

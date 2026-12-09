@@ -8,7 +8,8 @@ mounted `can_pohon` and `can_kombi` are recorded from boot without any setup.
 
 1. Configures the interface: 500 kbit/s, **listen-only** (the Pi never transmits,
    not even acknowledgements), automatic restart after bus-off.
-2. Writes every frame in candump log format through zstd into a file.
+2. Writes every frame in candump log format into a zstd file, in chunks of 256 kB:
+   each chunk is appended as a complete zstd frame and synced to the card.
 3. When the bus has been silent for 60 s (car asleep), it closes the file and waits
    for traffic again. One file = one period of bus activity on one bus.
 4. On shutdown (SIGTERM) it closes the current file properly.
@@ -25,9 +26,9 @@ mounted `can_pohon` and `can_kombi` are recorded from boot without any setup.
 - The Pi has no real-time clock. Until the time is synced (Wi-Fi at home, later
   possibly from the car's own clock on CAN) the wall-clock time can be wrong; the
   session number always gives the correct order.
-- A file that was being written during a power cut is renamed to `*_partial.log.zst`
-  on the next start. Data up to the last ~128 kB of uncompressed log (about a second
-  at full bus load) is readable.
+- A file that was being written during a power cut is repaired and renamed to
+  `*_partial.log.zst` on the next start. Only the last chunk is lost (at most 256 kB
+  of log, a few seconds at full bus load).
 - While free space is below 500 MB, the oldest recordings are deleted.
 
 ## Reading a recording

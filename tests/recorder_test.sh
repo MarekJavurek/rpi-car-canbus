@@ -46,14 +46,14 @@ c=$(ls "$TRIPS"/s00042_*Z_"$IF".log.zst 2>/dev/null | wc -l)
 # power cut: kill everything hard in the middle of a large burst
 "$REC" "$IF" > "$TMP/rec2.log" 2>&1 & rpid=$!
 sleep 1
-cangen "$IF" -g 0 -i -n 20000 -I 7AB -L 8
-kids=$(pgrep -P "$rpid")
-kill -KILL "$rpid" $kids 2>/dev/null; wait "$rpid" 2>/dev/null
+cangen "$IF" -g 0 -i -n 20000 -I 7AB -L 8; sleep 0.5
+desc() { local c; for c in $(pgrep -P "$1"); do echo "$c"; desc "$c"; done; }
+kill -KILL "$rpid" $(desc "$rpid") 2>/dev/null; wait "$rpid" 2>/dev/null
 "$REC" "$IF" > "$TMP/rec3.log" 2>&1 & rpid=$!
 sleep 1; kill -TERM "$rpid"; wait "$rpid"
 p=$(ls "$TRIPS"/*_partial.log.zst 2>/dev/null | head -n1)
 n=$([[ -n $p ]] && frames "$p" || echo 0)
-[[ $n -gt 0 ]] && ok "power cut: readable part kept as *_partial" "($n frames)" || bad "power cut: readable part kept as *_partial" "($n frames)"
+[[ $n -gt 0 ]] && zstd -tq "$p" && ok "power cut: readable part kept as *_partial" "($n frames)" || bad "power cut: readable part kept as *_partial" "($n frames)"
 [[ -z $(ls "$TRIPS"/*.part* 2>/dev/null) ]] && ok "no temporary files left" || bad "no temporary files left"
 
 ip link del "$IF"
