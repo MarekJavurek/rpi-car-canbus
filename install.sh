@@ -42,7 +42,7 @@ apt-get update
 if [[ $DO_UPGRADE -eq 1 ]]; then
   apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold full-upgrade
 fi
-apt-get install -y --no-install-recommends can-utils python3-venv git zstd
+apt-get install -y --no-install-recommends can-utils python3-venv git zstd cifs-utils rsync
 
 # 2) Python environment --------------------------------------------------------
 log "Creating Python venv in $PREFIX/venv"
@@ -69,16 +69,17 @@ if ! cmp -s "$REPO_DIR/config/udev/80-carcan.rules" "$UDEV_RULE"; then
   need_reboot=1
 fi
 
-# 5) Trip recorder (programs + systemd units) ---------------------------------
+# 5) Trip recorder and uploader (programs + systemd units) ------------------
 log "Installing trip recorder"
 install -d "$PREFIX/bin" /etc/carcan
 chmod 700 /etc/carcan
 install -m 0755 "$REPO_DIR"/bin/carcan-* "$PREFIX/bin/"
-for unit in "$REPO_DIR"/config/systemd/*.service; do
+for unit in "$REPO_DIR"/config/systemd/*.service "$REPO_DIR"/config/systemd/*.timer; do
   install -m 0644 "$unit" /etc/systemd/system/
 done
 systemctl daemon-reload
 # Recorders start on their own when can_powertrain / can_cluster appear (udev rule).
+systemctl enable --now carcan-upload.timer
 
 # 6) Tests ---------------------------------------------------------------------
 install -d "$PREFIX/tests"

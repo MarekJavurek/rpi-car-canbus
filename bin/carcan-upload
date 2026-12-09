@@ -1,0 +1,235 @@
+#!/opt/carcan/venv/bin/python
+"""carcan-upload: copy finished recordings to the NAS and report status to Home Assistant.
+
+Run every 2 minutes by carcan-upload.timer. The NAS is only reachable at home, so a
+reachable NAS is how the Pi knows it is home; away from home nothing happens.
+
+1. NAS answers on port 445 and there are finished recordings (*.log.zst):
+   mount the share (without client cache) and, oldest first, for each file:
+     - compute its SHA-256 on the Pi,
+     - copy it with rsync (temporary name, renamed when complete, fsync),
+     - read the copy back from the NAS and compute its SHA-256 again,
+     - only if both match: write <file>.sha256 next to it on the NAS and delete
+       the local file. On a mismatch the NAS copy is deleted and the local file kept.
+   Whatever does not fit into the time the Pi is powered is sent next time.
+2. MQTT broker answers: publish the recorder status (retained) with Home Assistant
+   discovery, so the sensors appear in HA on their own.
+
+Settings: /etc/carcan/carcan.env (see config/carcan.example.env). NAS login is in a
+separate credentials file (NAS_CREDENTIALS), never in this repository.
+"""
+import hashlib
+import json
+import os
+import shutil
+import socket
+import subprocess
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+ENV_FILE = os.environ.get("CARCAN_ENV_FILE", "/etc/carcan/carcan.env")
+STATE_TOPIC = "carcan/recorder/state"
+
+
+def load_config():
+    cfg = {}
+    try:
+        with open(ENV_FILE) as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith("#") and "=" in line:
+                    key, value = line.split("=", 1)
+                    cfg[key.strip()] = value.split(" #")[0].strip()
+    except FileNotFoundError:
+        pass
+    # environment overrides the file (used by tests)
+    cfg.update({k: v for k, v in os.environ.items() if k.startswith(("MQTT_", "NAS_", "CARCAN_"))})
+    return cfg
+
+
+cfg = load_config()
+DATA_DIR = Path(cfg.get("CARCAN_DATA_DIR", "/data/carcan"))
+RUN_DIR = Path(cfg.get("CARCAN_RUN_DIR", "/run/carcan"))
+TRIPS_DIR = DATA_DIR / "trips"
+STATE_FILE = DATA_DIR / "upload_state.json"
+MOUNT_POINT = RUN_DIR / "nas"
+
+
+def log(msg):
+    print(msg, flush=True)
+
+
+def now_iso():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def reachable(host, port, timeout=3.0):
+    try:
+        with socket.create_connection((host, int(port)), timeout):
+            return True
+    except OSError:
+        return False
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while chunk := f.read(1 << 20):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def finished_recordings():
+    return sorted(TRIPS_DIR.glob("s*_*.log.zst")) if TRIPS_DIR.is_dir() else []
+
+
+def upload():
+    """Returns (result, files_sent, bytes_sent)."""
+    share = cfg.get("NAS_SHARE")              # e.g. //192.168.1.20/Storage
+    if not share:
+        return "not configured", 0, 0
+    host = share.lstrip("/").split("/")[0]
+    if not reachable(host, 445):
+        return "nas unreachable", 0, 0
+    files = finished_recordings()
+    if not files:
+        return "ok", 0, 0
+
+    MOUNT_POINT.mkdir(parents=True, exist_ok=True)
+    opts = ",".join([
+        f"credentials={cfg.get('NAS_CREDENTIALS', '/etc/carcan/nas.cred')}",
+        "uid=0", "gid=0", "file_mode=0644", "dir_mode=0755", "soft", "iocharset=utf8",
+        "cache=none",   # read-back check must read from the NAS, not from local cache
+    ])
+    r = subprocess.run(["mount", "-t", "cifs", share, str(MOUNT_POINT), "-o", opts],
+                       capture_output=True, text=True, timeout=60)
+    if r.returncode:
+        log(f"mount failed: {r.stderr.strip()}")
+        return "mount failed", 0, 0
+    try:
+        dest = MOUNT_POINT / cfg.get("NAS_DIR", "carcanbus") / "trips"
+        dest.mkdir(parents=True, exist_ok=True)
+        # temporary files of a copy interrupted by a power cut
+        for tmp in dest.glob(".*"):
+            if tmp.is_file() and time.time() - tmp.stat().st_mtime > 3600:
+                tmp.unlink(missing_ok=True)
+        log(f"uploading {len(files)} file(s), {sum(f.stat().st_size for f in files) / 1e6:.1f} MB")
+        result, sent, nbytes = "ok", 0, 0
+        for f in files:
+            size, local_hash = f.stat().st_size, sha256(f)
+            r = subprocess.run(["rsync", "-t", "--fsync", str(f), f"{dest}/"],
+                               capture_output=True, text=True)
+            if r.returncode:
+                log(f"{f.name}: copy failed (rsync exit {r.returncode}): {r.stderr.strip()}")
+                result = f"copy error ({r.returncode})"
+                break                   # network or NAS problem: try again next time
+            remote = dest / f.name
+            remote_hash = sha256(remote)
+            if remote_hash != local_hash:
+                log(f"{f.name}: CHECKSUM MISMATCH after copy, NAS copy deleted, local file kept")
+                remote.unlink(missing_ok=True)
+                result = "checksum mismatch"
+                continue
+            (dest / f"{f.name}.sha256").write_text(f"{local_hash}  {f.name}\n")
+            f.unlink()
+            sent += 1
+            nbytes += size
+            log(f"{f.name}: uploaded and verified ({size / 1e6:.1f} MB, sha256 {local_hash[:12]})")
+        return result, sent, nbytes
+    finally:
+        if subprocess.run(["umount", str(MOUNT_POINT)], capture_output=True, timeout=60).returncode:
+            subprocess.run(["umount", "-l", str(MOUNT_POINT)], capture_output=True)
+
+
+def update_state(result, files_sent, bytes_sent):
+    try:
+        state = json.loads(STATE_FILE.read_text())
+    except (FileNotFoundError, ValueError):
+        state = {}
+    old = dict(state)
+    if files_sent:
+        state.update(last_upload=now_iso(), last_upload_files=files_sent,
+                     last_upload_mb=round(bytes_sent / 1e6, 1))
+    state["last_result"] = result
+    if state != old:                    # avoid needless writes to the SD card
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = STATE_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(state))
+        tmp.replace(STATE_FILE)
+    return state
+
+
+SENSORS = [  # key, name, unit, device_class, icon
+    ("pending_files", "Recordings waiting in car", None, None, "mdi:file-clock"),
+    ("pending_mb", "Recordings waiting in car size", "MB", "data_size", None),
+    ("last_upload", "Last upload", None, "timestamp", None),
+    ("last_upload_files", "Last upload files", None, None, "mdi:upload"),
+    ("last_upload_mb", "Last upload size", "MB", "data_size", None),
+    ("last_result", "Last upload result", None, None, "mdi:check-network"),
+    ("free_mb", "Free space for recordings", "MB", "data_size", None),
+    ("session", "Power-on session", None, None, "mdi:counter"),
+]
+
+
+def status(state):
+    files = finished_recordings()
+    try:
+        session = int((RUN_DIR / "session").read_text())
+    except (FileNotFoundError, ValueError):
+        session = None
+    free = shutil.disk_usage(DATA_DIR if DATA_DIR.exists() else "/").free
+    payload = {key: None for key, *_ in SENSORS}
+    payload.update(state)
+    payload.update(pending_files=len(files),
+                   pending_mb=round(sum(f.stat().st_size for f in files) / 1e6, 1),
+                   free_mb=round(free / 1e6), session=session, updated=now_iso())
+    return payload
+
+
+def publish(payload):
+    host, port = cfg.get("MQTT_HOST"), int(cfg.get("MQTT_PORT", 1883))
+    if not host or not reachable(host, port):
+        return False
+    import paho.mqtt.client as mqtt
+
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="carcan-upload")
+    if cfg.get("MQTT_USER"):
+        client.username_pw_set(cfg["MQTT_USER"], cfg.get("MQTT_PASSWORD"))
+    client.connect(host, port, 30)
+    client.loop_start()
+    device = {"identifiers": ["carcan"], "name": cfg.get("CARCAN_DEVICE_NAME", "Car"),
+              "manufacturer": "rpi-car-canbus", "model": "J533 CAN logger"}
+    msgs = []
+    for key, name, unit, device_class, icon in SENSORS:
+        conf = {"name": name, "unique_id": f"carcan_{key}", "state_topic": STATE_TOPIC,
+                "value_template": f"{{{{ value_json.{key} }}}}", "device": device,
+                "entity_category": "diagnostic"}
+        if unit:
+            conf["unit_of_measurement"] = unit
+        if device_class:
+            conf["device_class"] = device_class
+        if icon:
+            conf["icon"] = icon
+        if unit or key in ("pending_files", "last_upload_files"):
+            conf["state_class"] = "measurement"
+        msgs.append(client.publish(f"homeassistant/sensor/carcan_{key}/config",
+                                   json.dumps(conf), qos=1, retain=True))
+    msgs.append(client.publish(STATE_TOPIC, json.dumps(payload), qos=1, retain=True))
+    for m in msgs:
+        m.wait_for_publish(10)
+    client.loop_stop()
+    client.disconnect()
+    return True
+
+
+def main():
+    result, files_sent, bytes_sent = upload()
+    state = update_state(result, files_sent, bytes_sent)
+    payload = status(state)
+    if publish(payload):
+        log(f"status published: {result}, {payload['pending_files']} waiting")
+
+
+if __name__ == "__main__":
+    main()

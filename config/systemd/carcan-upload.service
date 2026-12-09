@@ -1,0 +1,12 @@
+[Unit]
+Description=carcan: upload recordings to the NAS and report status to Home Assistant
+Documentation=https://github.com/MarekJavurek/rpi-car-canbus
+Wants=network-online.target
+After=network-online.target carcan-session.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/carcan/bin/carcan-upload
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=30min

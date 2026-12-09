@@ -1,0 +1,9 @@
+[Unit]
+Description=carcan: upload recordings every 2 minutes (only does something at home)
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=2min
+
+[Install]
+WantedBy=timers.target
