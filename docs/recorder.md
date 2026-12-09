@@ -2,7 +2,7 @@
 
 Every CAN interface gets its own recorder (`carcan-recorder@<iface>.service`).
 systemd starts it as soon as the interface appears (udev rule), so with the HAT
-mounted `can_pohon` and `can_kombi` are recorded from boot without any setup.
+mounted `can_powertrain` and `can_cluster` are recorded from boot without any setup.
 
 ## What it does
 
@@ -17,7 +17,7 @@ mounted `can_pohon` and `can_kombi` are recorded from boot without any setup.
 ## Files
 
 ```
-/data/carcan/trips/s00012_20261209T071530Z_can_pohon.log.zst
+/data/carcan/trips/s00012_20261209T071530Z_can_powertrain.log.zst
                     │      │                 └ interface
                     │      └ time of the first frame (UTC)
                     └ session = Pi power-on counter
@@ -34,8 +34,8 @@ mounted `can_pohon` and `can_kombi` are recorded from boot without any setup.
 ## Reading a recording
 
 ```sh
-zstdcat FILE | head                              # (1765264530.123456) can_pohon 0FD#A1B2...
-zstdcat FILE | canplayer -I - can_pohon=vcan0    # replay onto a virtual bus
+zstdcat FILE | head                              # (1765264530.123456) can_powertrain 0FD#A1B2...
+zstdcat FILE | canplayer -I - can_powertrain=vcan0    # replay onto a virtual bus
 ```
 
 Python (python-can):
@@ -51,7 +51,7 @@ for msg in can.CanutilsLogReader(io.StringIO(raw)):
 
 ```sh
 systemctl status 'carcan-recorder@*'
-journalctl -u carcan-recorder@can_pohon -f
+journalctl -u carcan-recorder@can_powertrain -f
 ls -lh /data/carcan/trips
 ```
 

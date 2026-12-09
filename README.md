@@ -30,8 +30,8 @@ Details, pinout and wiring: [docs/hardware.md](docs/hardware.md).
 
 | Interface | J533 pins (Low/High) | Content |
 |---|---|---|
-| `can_pohon` (powertrain) | 6 / 16 | engine, DSG, ABS/ESP, steering; UDS queries to engine and DSG |
-| `can_kombi` (cluster/chassis) | 8 / 18 | odometer, fuel level, range, warnings, trip computer |
+| `can_powertrain` | 6 / 16 | engine, DSG, ABS/ESP, steering; UDS queries to engine and DSG |
+| `can_cluster` (instrument cluster / chassis) | 8 / 18 | odometer, fuel level, range, warnings, trip computer |
 
 Interface names are fixed by a udev rule, so they never swap at boot.
 

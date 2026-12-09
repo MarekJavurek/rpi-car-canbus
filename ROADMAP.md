@@ -7,14 +7,14 @@
 - [x] Stress test: power supply OK; without a heatsink 80 °C in ~90 s and throttling
 - [x] CAN toolchain: can-utils, Python venv (python-can, cantools, udsoncan, can-isotp)
 - [x] Self-test on virtual CAN `vcan0`, including a UDS request over ISO-TP
-- [x] MCP2518FD overlays for both HAT channels, stable names `can_pohon` / `can_kombi`
+- [x] MCP2518FD overlays for both HAT channels, stable names `can_powertrain` / `can_cluster`
 - [x] Trip recorder: systemd service per bus, listen-only, `candump` → zstd files, tested on vcan ([docs](docs/recorder.md))
 - [x] `install.sh` reproduces all of the above on a fresh card
 
 ## Hardware
 
 - [ ] HAT: jumper logic to 3.3 V, 120 Ω terminators off, mount on a powered-off Pi
-- [ ] Check that `can_pohon` and `can_kombi` appear after boot (`ip -br link`)
+- [ ] Check that `can_powertrain` and `can_cluster` appear after boot (`ip -br link`)
 - [ ] J533 extension harness; solder the powertrain pair 6/16
 - [ ] Multimeter (car off): ~60 Ω between High and Low of each pair; 12 V on pin 1/2
 - [ ] Verify derived pins (16, 10) and bus speed 500 kbit/s

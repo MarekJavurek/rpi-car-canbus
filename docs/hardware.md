@@ -18,10 +18,10 @@ Low wires are orange/brown.
 |---|---|---|
 | 1, 2 | +12 V permanent (terminal 30) | from Jestex pinout and harness label |
 | 3 | LIN (battery sensor J367) | from Jestex pinout |
-| 5 / 15 | Convenience CAN (Komfort) | confirmed by harness label |
-| 6 / 16 | Powertrain CAN (Antrieb) | 6 from Jestex, 16 derived – verify |
+| 5 / 15 | Convenience CAN | confirmed by harness label |
+| 6 / 16 | Powertrain CAN | 6 from Jestex, 16 derived – verify |
 | 7 / 17 | Extended CAN (ACC radar, camera) | confirmed by harness label and openpilot wiki |
-| 8 / 18 | Cluster / chassis CAN (Kombi / Fahrwerk) | confirmed by harness label; content to verify |
+| 8 / 18 | Instrument cluster / chassis CAN | confirmed by harness label; content to verify |
 | 10 / 20 | Infotainment CAN | 20 from Jestex, 10 derived – verify |
 
 All MQB CAN buses are expected to run at 500 kbit/s (verify on first connection).
@@ -44,8 +44,8 @@ Waveshare 2-CH CAN FD HAT, MCP2518FD controllers, isolated transceivers.
 
 | Channel | SPI | Interrupt | Interface | Bus |
 |---|---|---|---|---|
-| CAN_0 | SPI0 CE0 | GPIO25 | `can_pohon` | powertrain (6/16) |
-| CAN_1 | SPI1 CE0 (GPIO18) | GPIO24 | `can_kombi` | cluster (8/18) |
+| CAN_0 | SPI0 CE0 | GPIO25 | `can_powertrain` | powertrain (6/16) |
+| CAN_1 | SPI1 CE0 (GPIO18) | GPIO24 | `can_cluster` | cluster (8/18) |
 
 Jumpers: logic level **3.3 V**, **120 Ω terminators off**.
 

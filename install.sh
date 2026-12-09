@@ -61,7 +61,7 @@ else
   need_reboot=1
 fi
 
-# 4) Stable interface names (can_pohon, can_kombi) ----------------------------
+# 4) Stable interface names (can_powertrain, can_cluster) ---------------------
 log "Installing udev rule $UDEV_RULE"
 if ! cmp -s "$REPO_DIR/config/udev/80-carcan.rules" "$UDEV_RULE"; then
   install -m 0644 "$REPO_DIR/config/udev/80-carcan.rules" "$UDEV_RULE"
@@ -78,7 +78,7 @@ for unit in "$REPO_DIR"/config/systemd/*.service; do
   install -m 0644 "$unit" /etc/systemd/system/
 done
 systemctl daemon-reload
-# Recorders start on their own when can_pohon / can_kombi appear (udev rule).
+# Recorders start on their own when can_powertrain / can_cluster appear (udev rule).
 
 # 6) Tests ---------------------------------------------------------------------
 install -d "$PREFIX/tests"

@@ -1,5 +1,5 @@
 # --- carcan: Waveshare 2-CH CAN FD HAT (MCP2518FD), mode A = each channel on its own SPI ---
-# CAN_0 -> SPI0 CE0, INT GPIO25 (can_pohon = powertrain) | CAN_1 -> SPI1 CE0 (GPIO18), INT GPIO24 (can_kombi = cluster)
+# CAN_0 -> SPI0 CE0, INT GPIO25 (can_powertrain) | CAN_1 -> SPI1 CE0 (GPIO18), INT GPIO24 (can_cluster)
 dtparam=spi=on
 dtoverlay=spi1-1cs
 dtoverlay=mcp251xfd,spi0-0,interrupt=25
