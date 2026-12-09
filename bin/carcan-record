@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# carcan-record IFACE
+#
+# Records all frames of one CAN interface into compressed files, one file per
+# period of bus activity ("trip segment"). A segment ends when the bus has been
+# silent for CARCAN_IDLE_TIMEOUT_MS (car asleep / ignition off for a while).
+#
+# Files: $CARCAN_DATA_DIR/trips/s<session>_<first frame UTC>_<iface>.log.zst
+# Format: candump log format (-L), zstd compressed; replay with
+#   zstdcat FILE | canplayer -I -   or read with python-can's CanutilsLogReader.
+#
+# Started by systemd (carcan-recorder@IFACE.service). Physical CAN interfaces
+# are configured here (bitrate, listen-only); vcan interfaces are only set up.
+
+set -u -o pipefail
+
+IFACE=${1:?usage: carcan-record IFACE}
+DATA_DIR=${CARCAN_DATA_DIR:-/data/carcan}
+RUN_DIR=${CARCAN_RUN_DIR:-/run/carcan}
+BITRATE=${CAN_BITRATE:-500000}
+LISTEN_ONLY=${CAN_LISTEN_ONLY:-on}
+IDLE_MS=${CARCAN_IDLE_TIMEOUT_MS:-60000}
+MIN_FREE_MB=${CARCAN_MIN_FREE_MB:-500}
+ZSTD_LEVEL=${CARCAN_ZSTD_LEVEL:-3}
+
+TRIPS_DIR=$DATA_DIR/trips
+log() { echo "$IFACE: $*"; }
+
+mkdir -p "$TRIPS_DIR" "$RUN_DIR"
+SESSION=$(cat "$RUN_DIR/session" 2>/dev/null || echo 0)
+printf -v SESS 's%05d' "$SESSION"
+
+# --- interface setup ----------------------------------------------------------
+if ip -d -o link show "$IFACE" | grep -qw vcan; then
+  ip link set "$IFACE" up
+else
+  ip link set "$IFACE" down
+  ip link set "$IFACE" type can bitrate "$BITRATE" listen-only "$LISTEN_ONLY" restart-ms 100
+  ip link set "$IFACE" up
+fi
+log "up (session $SESSION, bitrate $BITRATE, listen-only $LISTEN_ONLY, idle ${IDLE_MS} ms)"
+
+# --- helpers --------------------------------------------------------------------
+# Delete the oldest recordings while free space is below the limit.
+ensure_space() {
+  local free oldest
+  while free=$(df -Pm "$TRIPS_DIR" | awk 'NR==2 {print $4}'); (( free < MIN_FREE_MB )); do
+    oldest=$(ls -1tr "$TRIPS_DIR"/*.log.zst 2>/dev/null | head -n1)
+    if [[ -z $oldest ]]; then
+      log "low disk space (${free} MB free), nothing left to delete"
+      return
+    fi
+    log "low disk space (${free} MB free), deleting $(basename "$oldest")"
+    rm -f "$oldest"
+  done
+}
+
+# Give a finished recording its final name (from the first frame's timestamp),
+# or delete it if no frame was received. $2 = optional name suffix.
+finalize() {
+  local part=$1 suffix=${2:-} first ts stamp sess final
+  first=$(zstdcat -q "$part" 2>/dev/null | head -n1)
+  if [[ -z $first ]]; then
+    rm -f "$part"
+    return
+  fi
+  ts=${first#(}; ts=${ts%%.*}
+  stamp=$(date -u -d "@$ts" +%Y%m%dT%H%M%SZ)
+  sess=$(basename "$part"); sess=${sess%%_*}
+  final="$TRIPS_DIR/${sess}_${stamp}_${IFACE}${suffix}.log.zst"
+  mv "$part" "$final"
+  log "saved $(basename "$final") ($(du -k "$final" | cut -f1) kB)"
+}
+
+# Leftovers from a power cut or crash: keep what is readable, mark as partial.
+for p in "$TRIPS_DIR"/s*_"$IFACE".rec.part*; do
+  [[ -e $p ]] && finalize "$p" _partial
+done
+
+# --- main loop --------------------------------------------------------------------
+stop=0
+child=0
+on_term() {
+  stop=1
+  (( child > 0 )) && kill -TERM "$child" 2>/dev/null
+}
+trap on_term TERM INT
+
+fifo=$RUN_DIR/$IFACE.fifo
+rm -f "$fifo"
+mkfifo "$fifo"
+
+while (( stop == 0 )); do
+  ensure_space
+  part="$TRIPS_DIR/${SESS}_${IFACE}.rec.part"
+
+  zstd -q -"$ZSTD_LEVEL" -c < "$fifo" > "$part" &
+  zpid=$!
+  candump -L -T "$IDLE_MS" "$IFACE" > "$fifo" &
+  child=$!
+  (( stop )) && kill -TERM "$child" 2>/dev/null   # stop requested meanwhile
+
+  wait "$child"; rc=$?
+  # A signal interrupts 'wait'; wait again until candump has really exited.
+  while kill -0 "$child" 2>/dev/null; do wait "$child"; rc=$?; done
+  child=0
+  wait "$zpid"
+
+  done_part="$part.$(date +%s%N)"
+  mv "$part" "$done_part"
+  finalize "$done_part" &
+
+  if (( stop == 0 && rc != 0 )); then
+    log "candump exited with code $rc, retrying"
+    sleep 2
+  fi
+done
+
+wait
+rm -f "$fifo"
+log "stopped"

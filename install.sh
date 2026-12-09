@@ -42,7 +42,7 @@ apt-get update
 if [[ $DO_UPGRADE -eq 1 ]]; then
   apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold full-upgrade
 fi
-apt-get install -y --no-install-recommends can-utils python3-venv git
+apt-get install -y --no-install-recommends can-utils python3-venv git zstd
 
 # 2) Python environment --------------------------------------------------------
 log "Creating Python venv in $PREFIX/venv"
@@ -69,9 +69,20 @@ if ! cmp -s "$REPO_DIR/config/udev/80-carcan.rules" "$UDEV_RULE"; then
   need_reboot=1
 fi
 
-# 5) Tests ---------------------------------------------------------------------
+# 5) Trip recorder (programs + systemd units) ---------------------------------
+log "Installing trip recorder"
+install -d "$PREFIX/bin" /etc/carcan
+chmod 700 /etc/carcan
+install -m 0755 "$REPO_DIR"/bin/carcan-* "$PREFIX/bin/"
+for unit in "$REPO_DIR"/config/systemd/*.service; do
+  install -m 0644 "$unit" /etc/systemd/system/
+done
+systemctl daemon-reload
+# Recorders start on their own when can_pohon / can_kombi appear (udev rule).
+
+# 6) Tests ---------------------------------------------------------------------
 install -d "$PREFIX/tests"
-install -m 0755 "$REPO_DIR/tests/vcan_selftest.py" "$PREFIX/tests/vcan_selftest.py"
+install -m 0755 "$REPO_DIR"/tests/vcan_selftest.py "$REPO_DIR"/tests/recorder_test.sh "$PREFIX/tests/"
 
 if [[ $DO_TEST -eq 1 ]]; then
   log "Self-test on virtual CAN bus vcan0"
@@ -80,6 +91,8 @@ if [[ $DO_TEST -eq 1 ]]; then
   ip link show vcan0 >/dev/null 2>&1 || ip link add vcan0 type vcan
   ip link set up vcan0
   "$PREFIX/venv/bin/python" "$PREFIX/tests/vcan_selftest.py"
+  log "Trip recorder test on virtual CAN bus"
+  "$PREFIX/tests/recorder_test.sh" "$PREFIX/bin/carcan-record"
 fi
 
 log "Done"

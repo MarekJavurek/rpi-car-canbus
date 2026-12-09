@@ -1,0 +1,10 @@
+[Unit]
+Description=carcan: new recording session for this boot
+Documentation=https://github.com/MarekJavurek/rpi-car-canbus
+RequiresMountsFor=/data
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=-/etc/carcan/carcan.env
+ExecStart=/opt/carcan/bin/carcan-session

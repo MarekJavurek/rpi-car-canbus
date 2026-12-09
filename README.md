@@ -55,6 +55,12 @@ CAN bus (`vcan0`). Options: `--no-upgrade`, `--no-test`.
 Before mounting the HAT: set the logic level jumper to **3.3 V** and **disable the
 120 Ω terminators** (the car's buses are already terminated).
 
+## Recordings
+
+Each bus is recorded by its own systemd service from boot, listen-only, into
+zstd-compressed candump logs in `/data/carcan/trips`, one file per period of bus
+activity. Details: [docs/recorder.md](docs/recorder.md).
+
 ## Configuration and secrets
 
 Copy [`config/carcan.example.env`](config/carcan.example.env) to `/etc/carcan/carcan.env`

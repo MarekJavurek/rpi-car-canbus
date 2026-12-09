@@ -8,6 +8,7 @@
 - [x] CAN toolchain: can-utils, Python venv (python-can, cantools, udsoncan, can-isotp)
 - [x] Self-test on virtual CAN `vcan0`, including a UDS request over ISO-TP
 - [x] MCP2518FD overlays for both HAT channels, stable names `can_pohon` / `can_kombi`
+- [x] Trip recorder: systemd service per bus, listen-only, `candump` → zstd files, tested on vcan ([docs](docs/recorder.md))
 - [x] `install.sh` reproduces all of the above on a fresh card
 
 ## Hardware
@@ -25,7 +26,6 @@
 
 ## Software
 
-- [ ] Trip recorder: systemd service, `candump` → compressed files, starts on boot
 - [ ] Upload at home: rsync to homelab, trip summary to Home Assistant over MQTT (retained)
 - [ ] Read-only root filesystem (overlay) + writable `/data` for recordings – enable last
 - [ ] First drives listen-only, then enable UDS queries

@@ -1,4 +1,5 @@
 # carcan: stable CAN interface names by SPI device (Waveshare 2-CH CAN FD HAT)
 # can_pohon = powertrain bus (J533 pins 6/16), can_kombi = cluster/chassis bus (J533 pins 8/18)
-SUBSYSTEM=="net", ACTION=="add", KERNELS=="spi0.0", NAME="can_pohon"
-SUBSYSTEM=="net", ACTION=="add", KERNELS=="spi1.0", NAME="can_kombi"
+# When an interface appears, systemd starts its recorder.
+SUBSYSTEM=="net", ACTION=="add", KERNELS=="spi0.0", NAME="can_pohon", TAG+="systemd", ENV{SYSTEMD_WANTS}+="carcan-recorder@can_pohon.service"
+SUBSYSTEM=="net", ACTION=="add", KERNELS=="spi1.0", NAME="can_kombi", TAG+="systemd", ENV{SYSTEMD_WANTS}+="carcan-recorder@can_kombi.service"

@@ -1,0 +1,17 @@
+# Started automatically by the udev rule when the CAN interface appears.
+[Unit]
+Description=carcan: record CAN bus %i
+Documentation=https://github.com/MarekJavurek/rpi-car-canbus
+BindsTo=sys-subsystem-net-devices-%i.device
+After=sys-subsystem-net-devices-%i.device carcan-session.service
+Requires=carcan-session.service
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/carcan/carcan.env
+ExecStart=/opt/carcan/bin/carcan-record %i
+KillMode=mixed
+TimeoutStopSec=30
+Restart=always
+RestartSec=3
+Nice=-5

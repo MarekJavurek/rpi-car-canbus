@@ -1,0 +1,67 @@
+# Trip recorder
+
+Every CAN interface gets its own recorder (`carcan-recorder@<iface>.service`).
+systemd starts it as soon as the interface appears (udev rule), so with the HAT
+mounted `can_pohon` and `can_kombi` are recorded from boot without any setup.
+
+## What it does
+
+1. Configures the interface: 500 kbit/s, **listen-only** (the Pi never transmits,
+   not even acknowledgements), automatic restart after bus-off.
+2. Writes every frame in candump log format through zstd into a file.
+3. When the bus has been silent for 60 s (car asleep), it closes the file and waits
+   for traffic again. One file = one period of bus activity on one bus.
+4. On shutdown (SIGTERM) it closes the current file properly.
+
+## Files
+
+```
+/data/carcan/trips/s00012_20261209T071530Z_can_pohon.log.zst
+                    │      │                 └ interface
+                    │      └ time of the first frame (UTC)
+                    └ session = Pi power-on counter
+```
+
+- The Pi has no real-time clock. Until the time is synced (Wi-Fi at home, later
+  possibly from the car's own clock on CAN) the wall-clock time can be wrong; the
+  session number always gives the correct order.
+- A file that was being written during a power cut is renamed to `*_partial.log.zst`
+  on the next start. Data up to the last ~128 kB of uncompressed log (about a second
+  at full bus load) is readable.
+- While free space is below 500 MB, the oldest recordings are deleted.
+
+## Reading a recording
+
+```sh
+zstdcat FILE | head                              # (1765264530.123456) can_pohon 0FD#A1B2...
+zstdcat FILE | canplayer -I - can_pohon=vcan0    # replay onto a virtual bus
+```
+
+Python (python-can):
+
+```python
+import io, subprocess, can
+raw = subprocess.run(["zstdcat", path], capture_output=True, text=True).stdout
+for msg in can.CanutilsLogReader(io.StringIO(raw)):
+    print(msg.timestamp, hex(msg.arbitration_id), msg.data.hex())
+```
+
+## Operation
+
+```sh
+systemctl status 'carcan-recorder@*'
+journalctl -u carcan-recorder@can_pohon -f
+ls -lh /data/carcan/trips
+```
+
+Settings (bitrate, listen-only, idle timeout, minimum free space) can be overridden
+in `/etc/carcan/carcan.env`, see [config/carcan.example.env](../config/carcan.example.env).
+
+## Test without hardware
+
+```sh
+sudo /opt/carcan/tests/recorder_test.sh
+```
+
+Checks exact frame counts across two segments, a clean stop in the middle of
+traffic and recovery after a simulated power cut, on a virtual CAN bus.

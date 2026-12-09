@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# carcan-session: runs once per boot before the recorders.
+# Increments the persistent session counter (one session = one power-on of the Pi)
+# and publishes it in $CARCAN_RUN_DIR/session. The Pi has no real-time clock, so
+# the session number is the reliable order of recordings; wall-clock time may be
+# wrong until it is synced (network at home, or later from the car itself).
+
+set -eu -o pipefail
+
+DATA_DIR=${CARCAN_DATA_DIR:-/data/carcan}
+RUN_DIR=${CARCAN_RUN_DIR:-/run/carcan}
+
+mkdir -p "$DATA_DIR/trips" "$RUN_DIR"
+n=$(( $(cat "$DATA_DIR/session" 2>/dev/null || echo 0) + 1 ))
+echo "$n" > "$DATA_DIR/session.tmp"
+sync "$DATA_DIR/session.tmp"
+mv "$DATA_DIR/session.tmp" "$DATA_DIR/session"
+echo "$n" > "$RUN_DIR/session"
+echo "session $n"
