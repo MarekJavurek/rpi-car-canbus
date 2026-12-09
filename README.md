@@ -61,6 +61,12 @@ Each bus is recorded by its own systemd service from boot, listen-only, into
 zstd-compressed candump logs in `/data/carcan/trips`, one file per period of bus
 activity. Details: [docs/recorder.md](docs/recorder.md).
 
+## Upload home
+
+At home the Pi copies finished recordings to a NAS share, verifies every copy by
+reading it back and comparing SHA-256, and only then deletes it from the car. Its
+status appears in Home Assistant over MQTT. Details: [docs/upload.md](docs/upload.md).
+
 ## Configuration and secrets
 
 Copy [`config/carcan.example.env`](config/carcan.example.env) to `/etc/carcan/carcan.env`

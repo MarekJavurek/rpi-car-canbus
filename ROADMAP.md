@@ -9,6 +9,7 @@
 - [x] Self-test on virtual CAN `vcan0`, including a UDS request over ISO-TP
 - [x] MCP2518FD overlays for both HAT channels, stable names `can_powertrain` / `can_cluster`
 - [x] Trip recorder: systemd service per bus, listen-only, `candump` → zstd files, tested on vcan ([docs](docs/recorder.md))
+- [x] Upload at home: verified copy (SHA-256 read-back) to a NAS share, status to Home Assistant ([docs](docs/upload.md))
 - [x] `install.sh` reproduces all of the above on a fresh card
 
 ## Hardware
@@ -26,7 +27,10 @@
 
 ## Software
 
-- [ ] Upload at home: rsync to homelab, trip summary to Home Assistant over MQTT (retained)
+- [ ] Start the upload right when Wi-Fi connects and when a trip ends (timer stays as fallback)
+- [ ] Measure upload speed over Wi-Fi in the car
+- [ ] Home Assistant add-on: watches the NAS share, computes trip summaries, car sensors
+- [ ] Trip database with real timestamps (InfluxDB/PostgreSQL) and Grafana
 - [ ] Read-only root filesystem (overlay) + writable `/data` for recordings – enable last
 - [ ] First drives listen-only, then enable UDS queries
 - [ ] Find DIDs for DPF, AdBlue and DSG: record the powertrain bus while reading the
