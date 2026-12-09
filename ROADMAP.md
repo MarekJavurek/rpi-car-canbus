@@ -29,7 +29,8 @@
 ## Software
 
 - [ ] Measure upload speed over Wi-Fi in the car
-- [ ] Home Assistant add-on: watches the NAS share, computes trip summaries, car sensors
+- [ ] Home Assistant add-on in this repo (`repository.yaml` + add-on folder): watches the NAS share,
+      computes trip summaries, car sensors; shares DBC and decoding code with the Pi (Python package)
 - [ ] Trip database with real timestamps (InfluxDB/PostgreSQL) and Grafana
 - [ ] Read-only root filesystem (overlay) + writable `/data` for recordings – enable last
 - [ ] First drives listen-only, then enable UDS queries
@@ -38,3 +39,4 @@
 - [ ] Verify engine/DSG answer UDS requests sent directly on the powertrain bus
       (fallback: a third channel on the diagnostic CAN)
 - [ ] Decoding and analysis tools for the homelab (cantools + opendbc DBC + own findings)
+- [ ] Ask the DSG tuner which log format and signals they need
