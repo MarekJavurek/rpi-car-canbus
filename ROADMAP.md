@@ -39,4 +39,3 @@
 - [ ] Verify engine/DSG answer UDS requests sent directly on the powertrain bus
       (fallback: a third channel on the diagnostic CAN)
 - [ ] Decoding and analysis tools for the homelab (cantools + opendbc DBC + own findings)
-- [ ] Ask the DSG tuner which log format and signals they need
