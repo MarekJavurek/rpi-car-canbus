@@ -1,0 +1,8 @@
+#!/bin/sh
+# NetworkManager dispatcher: start the carcan upload as soon as a connection comes up
+# (car arrives home and joins the Wi-Fi). carcan-upload.timer stays as a fallback.
+# No overlap: systemd runs carcan-upload.service only once at a time (a start request
+# while it runs joins the running job), and carcan-upload itself holds a lock.
+case "$2" in
+  up|connectivity-change) systemctl start --no-block carcan-upload.service ;;
+esac

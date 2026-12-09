@@ -10,6 +10,7 @@
 - [x] MCP2518FD overlays for both HAT channels, stable names `can_powertrain` / `can_cluster`
 - [x] Trip recorder: systemd service per bus, listen-only, `candump` → zstd files, tested on vcan ([docs](docs/recorder.md))
 - [x] Upload at home: verified copy (SHA-256 read-back) to a NAS share, status to Home Assistant ([docs](docs/upload.md))
+- [x] Upload starts when Wi-Fi connects (NetworkManager dispatcher), 1-minute timer as fallback
 - [x] `install.sh` reproduces all of the above on a fresh card
 
 ## Hardware
@@ -27,7 +28,6 @@
 
 ## Software
 
-- [ ] Start the upload right when Wi-Fi connects and when a trip ends (timer stays as fallback)
 - [ ] Measure upload speed over Wi-Fi in the car
 - [ ] Home Assistant add-on: watches the NAS share, computes trip summaries, car sensors
 - [ ] Trip database with real timestamps (InfluxDB/PostgreSQL) and Grafana

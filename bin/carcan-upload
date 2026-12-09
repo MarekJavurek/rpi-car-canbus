@@ -1,7 +1,8 @@
 #!/opt/carcan/venv/bin/python
 """carcan-upload: copy finished recordings to the NAS and report status to Home Assistant.
 
-Run every 2 minutes by carcan-upload.timer. The NAS is only reachable at home, so a
+Started when a network connection comes up (NetworkManager dispatcher) and every
+minute by carcan-upload.timer. The NAS is only reachable at home, so a
 reachable NAS is how the Pi knows it is home; away from home nothing happens.
 
 1. NAS answers on port 445 and there are finished recordings (*.log.zst):
@@ -18,6 +19,7 @@ reachable NAS is how the Pi knows it is home; away from home nothing happens.
 Settings: /etc/carcan/carcan.env (see config/carcan.example.env). NAS login is in a
 separate credentials file (NAS_CREDENTIALS), never in this repository.
 """
+import fcntl
 import hashlib
 import json
 import os
@@ -224,6 +226,14 @@ def publish(payload):
 
 
 def main():
+    # only one upload at a time, also when started by hand
+    RUN_DIR.mkdir(parents=True, exist_ok=True)
+    lock = open(RUN_DIR / "upload.lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        log("another upload is already running")
+        return
     try:
         result, files_sent, bytes_sent = upload()
     except (OSError, subprocess.SubprocessError) as e:

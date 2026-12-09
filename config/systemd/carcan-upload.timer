@@ -1,9 +1,11 @@
 [Unit]
-Description=carcan: upload recordings every 2 minutes (only does something at home)
+Description=carcan: try to upload every minute (fallback for the Wi-Fi trigger)
 
 [Timer]
 OnBootSec=1min
-OnUnitInactiveSec=2min
+# counted from the end of the previous run, so runs never overlap
+OnUnitInactiveSec=1min
+AccuracySec=5s
 
 [Install]
 WantedBy=timers.target

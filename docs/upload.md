@@ -1,6 +1,10 @@
 # Upload to the NAS and status in Home Assistant
 
-`carcan-upload` runs every 2 minutes (`carcan-upload.timer`) while the Pi is powered.
+`carcan-upload` starts as soon as a network connection comes up (NetworkManager
+dispatcher script, i.e. seconds after the car joins the home Wi-Fi) and, as a
+fallback, every minute (`carcan-upload.timer`, counted from the end of the previous
+run). Runs never overlap: systemd runs the service only once at a time and the
+program holds a lock.
 The NAS is only reachable at home, so a NAS that answers is how the Pi knows it is
 home. Away from home each run gives up within 3 seconds and writes nothing.
 
