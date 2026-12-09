@@ -1,0 +1,36 @@
+# Roadmap
+
+## Done
+
+- [x] Raspberry Pi OS Lite 64-bit (Debian 13 trixie) on a Pi 3B, updated
+- [x] Pi health in Home Assistant via rpi-mqtt-monitor ([docs](docs/monitoring.md))
+- [x] Stress test: power supply OK; without a heatsink 80 °C in ~90 s and throttling
+- [x] CAN toolchain: can-utils, Python venv (python-can, cantools, udsoncan, can-isotp)
+- [x] Self-test on virtual CAN `vcan0`, including a UDS request over ISO-TP
+- [x] MCP2518FD overlays for both HAT channels, stable names `can_pohon` / `can_kombi`
+- [x] `install.sh` reproduces all of the above on a fresh card
+
+## Hardware
+
+- [ ] HAT: jumper logic to 3.3 V, 120 Ω terminators off, mount on a powered-off Pi
+- [ ] Check that `can_pohon` and `can_kombi` appear after boot (`ip -br link`)
+- [ ] J533 extension harness; solder the powertrain pair 6/16
+- [ ] Multimeter (car off): ~60 Ω between High and Low of each pair; 12 V on pin 1/2
+- [ ] Verify derived pins (16, 10) and bus speed 500 kbit/s
+- [ ] Car power: add-a-fuse on an ignition fuse → delay-off relay (~10 min) → 12→5 V converter → Pi
+- [ ] Measure the relay module's standby current
+- [ ] Heatsink / aluminium case
+- [ ] High Endurance microSD; clone the working card with rpi-clone
+- [ ] Optional: USB GPS
+
+## Software
+
+- [ ] Trip recorder: systemd service, `candump` → compressed files, starts on boot
+- [ ] Upload at home: rsync to homelab, trip summary to Home Assistant over MQTT (retained)
+- [ ] Read-only root filesystem (overlay) + writable `/data` for recordings – enable last
+- [ ] First drives listen-only, then enable UDS queries
+- [ ] Find DIDs for DPF, AdBlue and DSG: record the powertrain bus while reading the
+      same values with a scan tool over OBD
+- [ ] Verify engine/DSG answer UDS requests sent directly on the powertrain bus
+      (fallback: a third channel on the diagnostic CAN)
+- [ ] Decoding and analysis tools for the homelab (cantools + opendbc DBC + own findings)

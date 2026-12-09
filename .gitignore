@@ -1,0 +1,27 @@
+# Secrets and local config – never commit
+*.env
+!*.example.env
+secrets/
+*.key
+*.pem
+id_*
+
+# Recorded data (may contain VIN, GPS, driving behaviour)
+data/
+logs/
+*.log
+*.zst
+*.asc
+*.blf
+*.candump
+
+# Python
+__pycache__/
+*.pyc
+venv/
+.venv/
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
