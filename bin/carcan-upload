@@ -224,7 +224,11 @@ def publish(payload):
 
 
 def main():
-    result, files_sent, bytes_sent = upload()
+    try:
+        result, files_sent, bytes_sent = upload()
+    except (OSError, subprocess.SubprocessError) as e:
+        log(f"upload failed: {e}")
+        result, files_sent, bytes_sent = f"nas error: {e.strerror if isinstance(e, OSError) else e}", 0, 0
     state = update_state(result, files_sent, bytes_sent)
     payload = status(state)
     if publish(payload):
