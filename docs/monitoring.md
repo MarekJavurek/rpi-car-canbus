@@ -66,3 +66,34 @@ Use the button at home, with the Pi on stable power. If the delay relay cuts the
 in the middle of an upgrade, the system can end up half-upgraded. Once the root is
 read-only (last phase of the [roadmap](../ROADMAP.md)), the upgrade will have to make it
 writable first.
+
+## Wi-Fi test button
+
+Measures the way recordings travel home, from wherever the Pi is (best: in the car at
+the usual parking spot). `carcan-commands.service` adds a **Wi-Fi test** button and these
+sensors to the same device:
+
+| Sensor | What it is |
+|---|---|
+| Wi-Fi test upload / download | speed to and from the NAS share, Mbit/s |
+| Wi-Fi test ping router / ping NAS | average round trip, ms |
+| Wi-Fi test packet loss | worst of the two pings, % |
+| Wi-Fi test signal | Wi-Fi signal during the test, dBm |
+| Wi-Fi test status (diagnostic) | `running` / `done` / `error`; attributes: SSID, band, channel frequency, link bitrates, jitter, loss per target, size of the test file, interface used for the speed test |
+
+How it measures (`carcan-wifitest.service`, about 30 s):
+
+1. Wi-Fi link details from `iw dev wlan0 link`.
+2. 20 pings each to the router and to the NAS, forced over Wi-Fi (`ping -I wlan0`).
+3. Mounts the NAS share exactly like the uploader (SMB, no client cache), writes a
+   temporary random file for about 8 s, reads it back for about 8 s and deletes it.
+
+The speed test takes the uploader's lock, so it never runs during an upload. It follows
+the normal route to the NAS: with Ethernet plugged in it measures Ethernet and the
+status says so; unplug the cable to test Wi-Fi. The result sensors keep the last values,
+so their history in Home Assistant compares different places and days.
+
+```sh
+journalctl -u carcan-wifitest -e
+systemctl start carcan-wifitest     # same as pressing the button
+```

@@ -42,7 +42,7 @@ apt-get update
 if [[ $DO_UPGRADE -eq 1 ]]; then
   apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold full-upgrade
 fi
-apt-get install -y --no-install-recommends can-utils python3-venv git zstd cifs-utils rsync
+apt-get install -y --no-install-recommends can-utils python3-venv git zstd cifs-utils rsync iw
 
 # 2) Python environment --------------------------------------------------------
 log "Creating Python venv in $PREFIX/venv"

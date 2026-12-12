@@ -29,7 +29,8 @@
 
 ## Software
 
-- [ ] Measure upload speed over Wi-Fi in the car
+- [x] "Wi-Fi test" button in Home Assistant: ping, packet loss, upload/download speed to the NAS ([docs](docs/monitoring.md#wi-fi-test-button))
+- [ ] Run the Wi-Fi test with the Pi in the car at the usual parking spot
 - [ ] Home Assistant add-on in this repo (`repository.yaml` + add-on folder): watches the NAS share,
       computes trip summaries, car sensors; shares DBC and decoding code with the Pi (Python package)
 - [ ] Trip database with real timestamps (InfluxDB/PostgreSQL) and Grafana

@@ -1,0 +1,10 @@
+[Unit]
+Description=carcan: Wi-Fi test - ping, upload and download speed to the NAS (started from Home Assistant)
+Documentation=https://github.com/MarekJavurek/rpi-car-canbus
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/carcan/bin/carcan-wifitest
+TimeoutStartSec=5min

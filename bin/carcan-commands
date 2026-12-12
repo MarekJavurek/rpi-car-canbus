@@ -1,10 +1,13 @@
 #!/opt/carcan/venv/bin/python
 """Home Assistant controls for the Pi over MQTT.
 
-Adds an "APT upgrade" button (and an "APT upgrade status" sensor) to the Pi's
-device in Home Assistant - the same device rpi-mqtt-monitor creates, matched by
-the hostname. Pressing the button starts carcan-apt-upgrade.service, a separate
-systemd unit, so the upgrade keeps running even if this service restarts.
+Adds buttons and their sensors to the Pi's device in Home Assistant - the same
+device rpi-mqtt-monitor creates, matched by the hostname:
+- "APT upgrade" -> carcan-apt-upgrade.service (+ "APT upgrade status")
+- "Wi-Fi test"  -> carcan-wifitest.service (+ status, upload/download speed, pings,
+  packet loss and signal sensors)
+Each button starts a separate systemd unit, so the job keeps running even if this
+service restarts. A press while the job is running is ignored.
 """
 
 import json
@@ -20,12 +23,28 @@ import paho.mqtt.client as mqtt
 ENV_FILE = os.environ.get("CARCAN_ENV_FILE", "/etc/carcan/carcan.env")
 HOST = socket.gethostname()
 AVAILABILITY_TOPIC = "carcan/commands/availability"
-PRESS_TOPIC = "carcan/apt_upgrade/press"
-STATE_TOPIC = "carcan/apt_upgrade/state"
-STATE_FILE = Path("/var/lib/carcan/apt_upgrade.json")
-UPGRADE_UNIT = "carcan-apt-upgrade.service"
 # same identifiers as rpi-mqtt-monitor -> the entities appear on that device
 DEVICE = {"identifiers": [HOST]}
+
+COMMANDS = [
+    {"key": "apt_upgrade", "name": "APT upgrade", "icon": "mdi:package-up",
+     "unit": "carcan-apt-upgrade.service", "press_topic": "carcan/apt_upgrade/press",
+     "status_topic": "carcan/apt_upgrade/state", "status_name": "APT upgrade status",
+     "status_icon": "mdi:package-variant-closed", "state_file": Path("/var/lib/carcan/apt_upgrade.json")},
+    {"key": "wifitest", "name": "Wi-Fi test", "icon": "mdi:wifi-arrow-up-down",
+     "unit": "carcan-wifitest.service", "press_topic": "carcan/wifitest/press",
+     "status_topic": "carcan/wifitest/status", "status_name": "Wi-Fi test status",
+     "status_icon": "mdi:wifi-cog", "state_file": Path("/var/lib/carcan/wifitest.json")},
+]
+WIFITEST_RESULT_TOPIC = "carcan/wifitest/result"
+WIFITEST_SENSORS = [  # key, name, unit, device_class, icon
+    ("upload_mbit", "Wi-Fi test upload", "Mbit/s", "data_rate", "mdi:upload-network"),
+    ("download_mbit", "Wi-Fi test download", "Mbit/s", "data_rate", "mdi:download-network"),
+    ("ping_router_ms", "Wi-Fi test ping router", "ms", "duration", "mdi:router-wireless"),
+    ("ping_nas_ms", "Wi-Fi test ping NAS", "ms", "duration", "mdi:nas"),
+    ("packet_loss", "Wi-Fi test packet loss", "%", None, "mdi:wifi-strength-alert-outline"),
+    ("signal_dbm", "Wi-Fi test signal", "dBm", "signal_strength", None),
+]
 
 
 def load_config():
@@ -48,55 +67,61 @@ def log(msg):
 
 
 def announce(client):
-    button = {
-        "name": "APT upgrade",
-        "unique_id": f"{HOST}_apt_upgrade",
-        "command_topic": PRESS_TOPIC,
-        "payload_press": "PRESS",
-        "availability_topic": AVAILABILITY_TOPIC,
-        "icon": "mdi:package-up",
-        "device": DEVICE,
-    }
-    sensor = {
-        "name": "APT upgrade status",
-        "unique_id": f"{HOST}_apt_upgrade_status",
-        "state_topic": STATE_TOPIC,
-        "value_template": "{{ value_json.state }}",
-        "json_attributes_topic": STATE_TOPIC,
-        "icon": "mdi:package-variant-closed",
-        "entity_category": "diagnostic",
-        "device": DEVICE,
-    }
-    client.publish(f"homeassistant/button/{HOST}_apt_upgrade/config", json.dumps(button), qos=1, retain=True)
-    client.publish(f"homeassistant/sensor/{HOST}_apt_upgrade_status/config", json.dumps(sensor), qos=1, retain=True)
+    def config(component, object_id, conf):
+        client.publish(f"homeassistant/{component}/{HOST}_{object_id}/config",
+                       json.dumps({**conf, "device": DEVICE}), qos=1, retain=True)
+
+    for c in COMMANDS:
+        config("button", c["key"], {
+            "name": c["name"], "unique_id": f"{HOST}_{c['key']}", "icon": c["icon"],
+            "command_topic": c["press_topic"], "payload_press": "PRESS",
+            "availability_topic": AVAILABILITY_TOPIC})
+        config("sensor", f"{c['key']}_status", {
+            "name": c["status_name"], "unique_id": f"{HOST}_{c['key']}_status", "icon": c["status_icon"],
+            "state_topic": c["status_topic"], "value_template": "{{ value_json.state }}",
+            "json_attributes_topic": c["status_topic"], "entity_category": "diagnostic"})
+    for key, name, unit, device_class, icon in WIFITEST_SENSORS:
+        conf = {"name": name, "unique_id": f"{HOST}_wifitest_{key}", "state_topic": WIFITEST_RESULT_TOPIC,
+                "value_template": f"{{{{ value_json.{key} }}}}", "unit_of_measurement": unit,
+                "state_class": "measurement"}
+        if device_class:
+            conf["device_class"] = device_class
+        if icon:
+            conf["icon"] = icon
+        config("sensor", f"wifitest_{key}", conf)
     client.publish(AVAILABILITY_TOPIC, "online", qos=1, retain=True)
 
 
-def publish_last_state(client):
-    """After a reboot started by an upgrade, turn "rebooting" into "done"."""
+def publish_last_state(client, c):
+    """Fix states left behind by a reboot or power cut, then publish the last state."""
     try:
-        state = json.loads(STATE_FILE.read_text())
+        state = json.loads(c["state_file"].read_text())
     except (OSError, ValueError):
         state = {"state": "idle"}
-    if state.get("state") == "rebooting":
-        state["state"] = "done"
-        state["message"] = (state.get("message") or "upgraded") + ", rebooted"
+    changed = True
+    if state.get("state") == "rebooting":          # the APT upgrade rebooted the Pi
+        state.update(state="done", message=(state.get("message") or "upgraded") + ", rebooted")
+    elif state.get("state") == "running":           # the job is not running any more
+        state.update(state="error", message="interrupted (reboot or power cut)")
+    else:
+        changed = False
+    if changed:
         try:
-            STATE_FILE.write_text(json.dumps(state))
+            c["state_file"].write_text(json.dumps(state))
         except OSError:
             pass
-    client.publish(STATE_TOPIC, json.dumps(state), qos=1, retain=True)
+    client.publish(c["status_topic"], json.dumps(state), qos=1, retain=True)
 
 
-last_start = -60.0
+last_start = {}
 
 
-def upgrade_running():
+def running(unit):
     # a running oneshot unit is "activating", not "active"; the time check also
     # covers presses that arrive before systemd has started the job
-    state = subprocess.run(["systemctl", "show", "-p", "ActiveState", "--value", UPGRADE_UNIT],
+    state = subprocess.run(["systemctl", "show", "-p", "ActiveState", "--value", unit],
                            capture_output=True, text=True).stdout.strip()
-    return state in ("active", "activating", "deactivating") or time.monotonic() - last_start < 10
+    return state in ("active", "activating", "deactivating") or time.monotonic() - last_start.get(unit, -60.0) < 10
 
 
 def on_connect(client, userdata, flags, reason_code, properties):
@@ -104,10 +129,11 @@ def on_connect(client, userdata, flags, reason_code, properties):
         log(f"MQTT connection refused: {reason_code}")
         return
     announce(client)
-    if not upgrade_running():
-        publish_last_state(client)
-    client.subscribe([(PRESS_TOPIC, 1), ("homeassistant/status", 1)])
-    log("connected, APT upgrade button announced")
+    for c in COMMANDS:
+        if not running(c["unit"]):
+            publish_last_state(client, c)
+    client.subscribe([(c["press_topic"], 1) for c in COMMANDS] + [("homeassistant/status", 1)])
+    log("connected, buttons announced: " + ", ".join(c["name"] for c in COMMANDS))
 
 
 def on_message(client, userdata, msg):
@@ -115,14 +141,17 @@ def on_message(client, userdata, msg):
         if msg.payload == b"online":
             announce(client)  # Home Assistant restarted
         return
-    if msg.topic == PRESS_TOPIC and not msg.retain:
-        if upgrade_running():
-            log("APT upgrade already running, press ignored")
+    if msg.retain:
+        return
+    for c in COMMANDS:
+        if msg.topic == c["press_topic"]:
+            if running(c["unit"]):
+                log(f"{c['name']} already running, press ignored")
+                return
+            last_start[c["unit"]] = time.monotonic()
+            log(f"{c['name']} requested from Home Assistant")
+            subprocess.run(["systemctl", "start", "--no-block", c["unit"]], check=False)
             return
-        global last_start
-        last_start = time.monotonic()
-        log("APT upgrade requested from Home Assistant")
-        subprocess.run(["systemctl", "start", "--no-block", UPGRADE_UNIT], check=False)
 
 
 def main():

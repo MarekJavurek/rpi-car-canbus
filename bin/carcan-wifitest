@@ -1,0 +1,245 @@
+#!/opt/carcan/venv/bin/python
+"""Wi-Fi test, started by the "Wi-Fi test" button in Home Assistant.
+
+Measures the way recordings travel home:
+- Wi-Fi link: SSID, band, signal, link bitrates (iw)
+- ping to the router and to the NAS, forced over Wi-Fi: latency, jitter, packet loss
+- upload and download speed to the NAS share the uploader uses (SMB, no client cache),
+  about 8 s each way with a temporary file that is deleted afterwards
+
+The speed test follows the normal route to the NAS. If Ethernet is plugged in, it goes
+over Ethernet and the result says so; in the car there is only Wi-Fi.
+Takes the uploader's lock, so it never runs at the same time as an upload.
+
+Results: retained MQTT carcan/wifitest/result (numbers for the sensors) and
+carcan/wifitest/status (state + all details as attributes), /var/lib/carcan/wifitest.json.
+"""
+
+import fcntl
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+ENV_FILE = os.environ.get("CARCAN_ENV_FILE", "/etc/carcan/carcan.env")
+STATUS_TOPIC = "carcan/wifitest/status"
+RESULT_TOPIC = "carcan/wifitest/result"
+STATE_FILE = Path("/var/lib/carcan/wifitest.json")
+PING_COUNT = 20
+SPEED_SECONDS = 8          # per direction
+SPEED_MAX_MB = 64
+
+
+def load_config():
+    cfg = {}
+    try:
+        with open(ENV_FILE) as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith("#") and "=" in line:
+                    key, value = line.split("=", 1)
+                    cfg[key.strip()] = value.split(" #")[0].strip()
+    except FileNotFoundError:
+        pass
+    cfg.update({k: v for k, v in os.environ.items() if k.startswith(("MQTT_", "NAS_", "CARCAN_"))})
+    return cfg
+
+
+cfg = load_config()
+RUN_DIR = Path(cfg.get("CARCAN_RUN_DIR", "/run/carcan"))
+MOUNT_POINT = RUN_DIR / "nas"            # same as the uploader, guarded by the same lock
+IFACE = cfg.get("CARCAN_WIFI_IFACE", "wlan0")
+
+
+def log(msg):
+    print(msg, flush=True)
+
+
+def now_iso():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def run(cmd, timeout=60):
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+
+
+def publish(messages):
+    """Retained MQTT messages [(topic, dict)]; never raises."""
+    host, port = cfg.get("MQTT_HOST"), int(cfg.get("MQTT_PORT", 1883))
+    if not host:
+        return
+    try:
+        import paho.mqtt.client as mqtt
+
+        client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2,
+                             client_id=f"carcan-wifitest-{socket.gethostname()}")
+        if cfg.get("MQTT_USER"):
+            client.username_pw_set(cfg["MQTT_USER"], cfg.get("MQTT_PASSWORD"))
+        client.connect(host, port, 30)
+        client.loop_start()
+        for m in [client.publish(t, json.dumps(p), qos=1, retain=True) for t, p in messages]:
+            m.wait_for_publish(10)
+        client.loop_stop()
+        client.disconnect()
+    except Exception as e:
+        log(f"MQTT publish failed: {e}")
+
+
+def set_status(status, result=None):
+    try:
+        STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        STATE_FILE.write_text(json.dumps(status))
+    except OSError as e:
+        log(f"cannot write {STATE_FILE}: {e}")
+    publish([(STATUS_TOPIC, status)] + ([(RESULT_TOPIC, result)] if result else []))
+
+
+def wifi_link():
+    out = run(["iw", "dev", IFACE, "link"]).stdout
+    if "Connected" not in out:
+        return None
+
+    def find(pattern, conv=str):
+        m = re.search(pattern, out)
+        return conv(m.group(1)) if m else None
+
+    freq = find(r"freq: ([\d.]+)", float)
+    band = None if freq is None else "6 GHz" if freq > 5925 else "5 GHz" if freq > 4900 else "2.4 GHz"
+    return {"ssid": find(r"SSID: (.+)"), "band": band, "freq_mhz": int(freq) if freq else None,
+            "signal_dbm": find(r"signal: (-?\d+)", int),
+            "tx_bitrate": find(r"tx bitrate: ([\d.]+)", float),
+            "rx_bitrate": find(r"rx bitrate: ([\d.]+)", float)}
+
+
+def gateway():
+    m = re.search(r"default via (\S+)", run(["ip", "route", "show", "default", "dev", IFACE]).stdout)
+    return m.group(1) if m else None
+
+
+def route_dev(host):
+    m = re.search(r"\bdev (\S+)", run(["ip", "route", "get", host]).stdout)
+    return m.group(1) if m else None
+
+
+def ping(host):
+    out = run(["ping", "-I", IFACE, "-c", str(PING_COUNT), "-i", "0.2", "-W", "2", "-q", host]).stdout
+    loss = re.search(r"([\d.]+)% packet loss", out)
+    rtt = re.search(r"= ([\d.]+)/([\d.]+)/([\d.]+)/([\d.]+) ms", out)
+    return {"ms": float(rtt.group(2)) if rtt else None,
+            "jitter_ms": float(rtt.group(4)) if rtt else None,
+            "loss": float(loss.group(1)) if loss else 100.0}
+
+
+def speed(share):
+    """Returns (MB written, upload Mbit/s, download Mbit/s)."""
+    MOUNT_POINT.mkdir(parents=True, exist_ok=True)
+    opts = ",".join([
+        f"credentials={cfg.get('NAS_CREDENTIALS', '/etc/carcan/nas.cred')}",
+        "uid=0", "gid=0", "file_mode=0644", "dir_mode=0755", "soft", "iocharset=utf8", "cache=none",
+    ])
+    r = run(["mount", "-t", "cifs", share, str(MOUNT_POINT), "-o", opts])
+    if r.returncode:
+        raise RuntimeError(f"NAS mount failed: {r.stderr.strip()}")
+    try:
+        dest = MOUNT_POINT / cfg.get("NAS_DIR", "carcanbus") / "trips"
+        dest.mkdir(parents=True, exist_ok=True)
+        path = dest / f".wifitest-{os.getpid()}.tmp"   # the uploader removes stale dotfiles
+        block = os.urandom(1 << 20)
+        written, t0 = 0, time.monotonic()
+        try:
+            with open(path, "wb", buffering=0) as fh:
+                while time.monotonic() - t0 < SPEED_SECONDS and written < SPEED_MAX_MB << 20:
+                    fh.write(block)
+                    written += len(block)
+                os.fsync(fh.fileno())
+            up_s = time.monotonic() - t0
+            read, t0 = 0, time.monotonic()
+            with open(path, "rb", buffering=0) as fh:
+                while time.monotonic() - t0 < SPEED_SECONDS:
+                    chunk = fh.read(1 << 20)
+                    if not chunk:
+                        break
+                    read += len(chunk)
+            down_s = time.monotonic() - t0
+        finally:
+            path.unlink(missing_ok=True)
+        return round(written / 1e6, 1), round(written * 8 / up_s / 1e6, 1), round(read * 8 / down_s / 1e6, 1)
+    finally:
+        if run(["umount", str(MOUNT_POINT)]).returncode:
+            run(["umount", "-l", str(MOUNT_POINT)])
+
+
+def take_upload_lock():
+    RUN_DIR.mkdir(parents=True, exist_ok=True)
+    lock = open(RUN_DIR / "upload.lock", "w")
+    for _ in range(60):                    # wait up to 2 min for a running upload
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return lock
+        except BlockingIOError:
+            time.sleep(2)
+    return None
+
+
+def main():
+    status = {"state": "running", "started": now_iso(), "finished": None, "message": "testing"}
+    set_status(status)
+    lock = take_upload_lock()
+    if not lock:
+        status.update(state="error", finished=now_iso(), message="an upload is running, try again later")
+        set_status(status)
+        sys.exit(1)
+
+    link = wifi_link()
+    if not link:
+        status.update(state="error", finished=now_iso(), message=f"Wi-Fi ({IFACE}) is not connected")
+        set_status(status)
+        sys.exit(1)
+
+    share = cfg.get("NAS_SHARE", "")
+    nas = share.lstrip("/").split("/")[0] or None
+    gw = gateway()
+    p_router = ping(gw) if gw else {"ms": None, "jitter_ms": None, "loss": None}
+    p_nas = ping(nas) if nas else {"ms": None, "jitter_ms": None, "loss": None}
+    via = route_dev(nas) if nas else None
+
+    test_mb = up = down = None
+    problems = []
+    if not nas:
+        problems.append("NAS_SHARE is not set")
+    else:
+        try:
+            test_mb, up, down = speed(share)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+            problems.append(f"speed test failed: {e}")
+    lock.close()                          # uploads may run again
+
+    losses = [p["loss"] for p in (p_router, p_nas) if p["loss"] is not None]
+    result = {
+        "tested": now_iso(), **link,
+        "ping_router_ms": p_router["ms"], "jitter_router_ms": p_router["jitter_ms"], "loss_router": p_router["loss"],
+        "ping_nas_ms": p_nas["ms"], "jitter_nas_ms": p_nas["jitter_ms"], "loss_nas": p_nas["loss"],
+        "packet_loss": max(losses) if losses else None,
+        "upload_mbit": up, "download_mbit": down, "test_mb": test_mb, "speed_via": via,
+    }
+    if up is not None:
+        message = f"up {up} / down {down} Mbit/s, ping {p_router['ms']} ms, signal {link['signal_dbm']} dBm"
+        if via and via != IFACE:
+            problems.append(f"speed measured over {via}, not Wi-Fi (unplug Ethernet to test Wi-Fi)")
+    else:
+        message = f"ping {p_router['ms']} ms, signal {link['signal_dbm']} dBm"
+    if problems:
+        message += "; " + "; ".join(problems)
+    status = {"state": "done" if up is not None else "error", "started": status["started"],
+              "finished": now_iso(), "message": message, **result}
+    set_status(status, result)
+    log(message)
+
+
+if __name__ == "__main__":
+    main()
