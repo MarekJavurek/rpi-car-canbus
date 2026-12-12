@@ -12,6 +12,7 @@ import os
 import socket
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import paho.mqtt.client as mqtt
@@ -87,8 +88,15 @@ def publish_last_state(client):
     client.publish(STATE_TOPIC, json.dumps(state), qos=1, retain=True)
 
 
+last_start = -60.0
+
+
 def upgrade_running():
-    return subprocess.run(["systemctl", "is-active", "--quiet", UPGRADE_UNIT]).returncode == 0
+    # a running oneshot unit is "activating", not "active"; the time check also
+    # covers presses that arrive before systemd has started the job
+    state = subprocess.run(["systemctl", "show", "-p", "ActiveState", "--value", UPGRADE_UNIT],
+                           capture_output=True, text=True).stdout.strip()
+    return state in ("active", "activating", "deactivating") or time.monotonic() - last_start < 10
 
 
 def on_connect(client, userdata, flags, reason_code, properties):
@@ -111,6 +119,8 @@ def on_message(client, userdata, msg):
         if upgrade_running():
             log("APT upgrade already running, press ignored")
             return
+        global last_start
+        last_start = time.monotonic()
         log("APT upgrade requested from Home Assistant")
         subprocess.run(["systemctl", "start", "--no-block", UPGRADE_UNIT], check=False)
 
