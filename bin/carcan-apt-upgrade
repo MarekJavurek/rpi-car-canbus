@@ -4,8 +4,9 @@
 apt-get update + full-upgrade without any questions: answers yes to everything and
 keeps the current version of locally changed config files. Then autoremove + clean
 (the system partition is only 8 GB). Reboots when the upgrade needs it (kernel,
-firmware, libc, systemd); otherwise restarts rpi-mqtt-monitor so the "APT Updates"
-count in Home Assistant refreshes right away.
+firmware, libc, systemd); otherwise publishes the number of packages still waiting
+to rpi-mqtt-monitor's "APT Updates" topic, so the count in Home Assistant refreshes
+right away without restarting the monitor.
 
 Status: retained MQTT message carcan/apt_upgrade/state (JSON) and /var/lib/carcan/apt_upgrade.json.
 Dry run (simulates the upgrade, changes nothing, never reboots):
@@ -69,6 +70,11 @@ def save_and_publish(state):
         STATE_FILE.write_text(json.dumps(state))
     except OSError as e:
         log(f"cannot write {STATE_FILE}: {e}")
+    publish(STATE_TOPIC, json.dumps(state), qos=1)
+
+
+def publish(topic, payload, qos=1):
+    """One retained MQTT message; never raises (reporting must not stop the upgrade)."""
     host, port = cfg.get("MQTT_HOST"), int(cfg.get("MQTT_PORT", 1883))
     if not host:
         return
@@ -81,11 +87,11 @@ def save_and_publish(state):
             client.username_pw_set(cfg["MQTT_USER"], cfg.get("MQTT_PASSWORD"))
         client.connect(host, port, 30)
         client.loop_start()
-        client.publish(STATE_TOPIC, json.dumps(state), qos=1, retain=True).wait_for_publish(10)
+        client.publish(topic, payload, qos=qos, retain=True).wait_for_publish(10)
         client.loop_stop()
         client.disconnect()
-    except Exception as e:  # status reporting must never stop the upgrade
-        log(f"MQTT publish failed: {e}")
+    except Exception as e:
+        log(f"MQTT publish to {topic} failed: {e}")
 
 
 def apt(*args):
@@ -151,8 +157,16 @@ def main():
     if reboot:
         time.sleep(3)
         subprocess.run(["systemctl", "reboot"], check=False)
-    else:
-        subprocess.run(["systemctl", "try-restart", "rpi-mqtt-monitor.service"], check=False)
+        return
+    # refresh rpi-mqtt-monitor's "APT Updates" sensor without restarting the monitor
+    try:
+        remaining = len(re.findall(r"^Inst ", apt("-s", "full-upgrade"), re.M)) if packages else 0
+    except Exception as e:
+        log(f"cannot count remaining updates: {e}")
+        return
+    topic = cfg.get("CARCAN_APT_COUNT_TOPIC") or f"rpi-MQTT-monitor/{socket.gethostname()}/apt_updates"
+    publish(topic, str(remaining))
+    log(f"{remaining} updates still waiting, published to {topic}")
 
 
 if __name__ == "__main__":

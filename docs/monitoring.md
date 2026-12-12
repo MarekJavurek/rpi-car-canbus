@@ -49,8 +49,11 @@ Useful extra sensors in `src/config.py`: `rpi_power_status`, `wifi_signal`,
 The upgrade runs without any questions: `apt-get update`, then `full-upgrade` that
 answers yes to everything and keeps the current version of locally changed config
 files, then `autoremove` and `clean`. If a package that needs a reboot was upgraded
-(kernel, firmware, libc, systemd), the Pi reboots by itself; otherwise
-rpi-mqtt-monitor is restarted so the "APT Updates" count refreshes right away.
+(kernel, firmware, libc, systemd), the Pi reboots by itself. Otherwise the number of
+packages still waiting (normally 0) is published straight to rpi-mqtt-monitor's
+`rpi-MQTT-monitor/<hostname>/apt_updates` topic, so the "APT Updates" count refreshes
+right away without restarting the monitor (override with `CARCAN_APT_COUNT_TOPIC`).
+No packages, no reboot.
 
 A second press while an upgrade is running is ignored. Log:
 
