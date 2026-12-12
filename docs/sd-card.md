@@ -32,9 +32,10 @@ PARTUUID=<disk-id>-03  /data           ext4  defaults,noatime,nofail,x-systemd.d
 ```
 
 `nofail`: if `/data` cannot be mounted, the Pi still boots and stays reachable over
-Wi-Fi. The recorders do not start in that case, because `carcan-session.service`
-requires the `/data` mount (`RequiresMountsFor=/data`) and every recorder requires the
-session service, so nothing is recorded onto the root partition by mistake.
+Wi-Fi. The recorders and the uploader do not start in that case: `carcan-session.service`
+and `carcan-upload.service` require the `/data` mount (`RequiresMountsFor=/data`) and
+every recorder requires the session service, so nothing is written onto the root
+partition by mistake.
 
 ## How the card was made
 

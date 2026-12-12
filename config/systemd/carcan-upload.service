@@ -3,6 +3,8 @@ Description=carcan: upload recordings to the NAS and report status to Home Assis
 Documentation=https://github.com/MarekJavurek/rpi-car-canbus
 Wants=network-online.target
 After=network-online.target carcan-session.service
+# never touch the system partition if the /data partition is not mounted
+RequiresMountsFor=/data
 
 [Service]
 Type=oneshot
