@@ -22,7 +22,7 @@ every message at its full rate, and still send diagnostic (UDS) requests.
 | Waveshare 2-CH CAN FD HAT (MCP2518FD) | two CAN channels on separate SPI buses |
 | J533 extension harness with breakouts | 20-pin MQB gateway plug (8E0 972 420) |
 | Ignition-triggered delay-off relay, 12→5 V converter, add-a-fuse | power on with ignition, off ~10 min after |
-| High Endurance microSD | constant writes in a hot car |
+| microSD, 64 GB (High Endurance recommended) | constant writes in a hot car; separate `/data` partition, see [docs/sd-card.md](docs/sd-card.md) |
 
 Details, pinout and wiring: [docs/hardware.md](docs/hardware.md).
 
@@ -60,6 +60,10 @@ Before mounting the HAT: set the logic level jumper to **3.3 V** and **disable t
 Each bus is recorded by its own systemd service from boot, listen-only, into
 zstd-compressed candump logs in `/data/carcan/trips`, one file per period of bus
 activity. Details: [docs/recorder.md](docs/recorder.md).
+
+`/data` is its own partition on the SD card (8 GB system, the rest for recordings), so
+recordings can never fill up the system. Layout and how to set it up:
+[docs/sd-card.md](docs/sd-card.md).
 
 ## Upload home
 

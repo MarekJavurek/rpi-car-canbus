@@ -12,6 +12,7 @@
 - [x] Upload at home: verified copy (SHA-256 read-back) to a NAS share, status to Home Assistant ([docs](docs/upload.md))
 - [x] Upload starts when Wi-Fi connects (NetworkManager dispatcher), 1-minute timer as fallback
 - [x] `install.sh` reproduces all of the above on a fresh card
+- [x] 64 GB card: 8 GB system + ~50 GB `/data` partition, cloned from the running system ([docs](docs/sd-card.md))
 
 ## Hardware
 
@@ -23,7 +24,6 @@
 - [ ] Car power: add-a-fuse on an ignition fuse → delay-off relay (~10 min) → 12→5 V converter → Pi
 - [ ] Measure the relay module's standby current
 - [ ] Heatsink / aluminium case
-- [ ] High Endurance microSD; clone the working card with rpi-clone
 - [ ] Optional: USB GPS
 
 ## Software
@@ -32,7 +32,7 @@
 - [ ] Home Assistant add-on in this repo (`repository.yaml` + add-on folder): watches the NAS share,
       computes trip summaries, car sensors; shares DBC and decoding code with the Pi (Python package)
 - [ ] Trip database with real timestamps (InfluxDB/PostgreSQL) and Grafana
-- [ ] Read-only root filesystem (overlay) + writable `/data` for recordings – enable last
+- [ ] Read-only root filesystem (overlay); the `/data` partition stays writable – enable last
 - [ ] First drives listen-only, then enable UDS queries
 - [ ] Find DIDs for DPF, AdBlue and DSG: record the powertrain bus while reading the
       same values with a scan tool over OBD

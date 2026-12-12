@@ -29,7 +29,9 @@ mounted `can_powertrain` and `can_cluster` are recorded from boot without any se
 - A file that was being written during a power cut is repaired and renamed to
   `*_partial.log.zst` on the next start. Only the last chunk is lost (at most 256 kB
   of log, a few seconds at full bus load).
-- While free space is below 500 MB, the oldest recordings are deleted.
+- While free space on `/data` is below 500 MB, the oldest recordings are deleted.
+- `/data` is a separate partition ([SD card layout](sd-card.md)). If it is not mounted,
+  the recorders do not start, so nothing is ever written onto the system partition.
 
 ## Reading a recording
 
