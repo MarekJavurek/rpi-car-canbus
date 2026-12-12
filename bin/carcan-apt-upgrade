@@ -1,0 +1,159 @@
+#!/opt/carcan/venv/bin/python
+"""Non-interactive system upgrade, started by the "APT upgrade" button in Home Assistant.
+
+apt-get update + full-upgrade without any questions: answers yes to everything and
+keeps the current version of locally changed config files. Then autoremove + clean
+(the system partition is only 8 GB). Reboots when the upgrade needs it (kernel,
+firmware, libc, systemd); otherwise restarts rpi-mqtt-monitor so the "APT Updates"
+count in Home Assistant refreshes right away.
+
+Status: retained MQTT message carcan/apt_upgrade/state (JSON) and /var/lib/carcan/apt_upgrade.json.
+Dry run (simulates the upgrade, changes nothing, never reboots):
+    CARCAN_APT_DRY_RUN=1 /opt/carcan/bin/carcan-apt-upgrade
+"""
+
+import fcntl
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+ENV_FILE = os.environ.get("CARCAN_ENV_FILE", "/etc/carcan/carcan.env")
+STATE_TOPIC = "carcan/apt_upgrade/state"
+STATE_FILE = Path("/var/lib/carcan/apt_upgrade.json")
+LOCK_FILE = Path("/run/carcan/apt_upgrade.lock")
+# upgrading any of these needs a reboot to take effect
+REBOOT_PACKAGES = re.compile(r"^(linux-image|raspi-firmware|raspberrypi-(kernel|bootloader)|libc6$|systemd$)")
+APT_ENV = dict(os.environ, DEBIAN_FRONTEND="noninteractive", APT_LISTCHANGES_FRONTEND="none",
+               NEEDRESTART_MODE="a")
+APT_OPTS = ["-q", "-y",
+            "-o", "Dpkg::Options::=--force-confdef",
+            "-o", "Dpkg::Options::=--force-confold",
+            "-o", "DPkg::Lock::Timeout=600"]
+
+
+def load_config():
+    cfg = {}
+    try:
+        with open(ENV_FILE) as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith("#") and "=" in line:
+                    key, value = line.split("=", 1)
+                    cfg[key.strip()] = value.split(" #")[0].strip()
+    except FileNotFoundError:
+        pass
+    cfg.update({k: v for k, v in os.environ.items() if k.startswith(("MQTT_", "CARCAN_"))})
+    return cfg
+
+
+cfg = load_config()
+
+
+def log(msg):
+    print(msg, flush=True)
+
+
+def now_iso():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def save_and_publish(state):
+    try:
+        STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        STATE_FILE.write_text(json.dumps(state))
+    except OSError as e:
+        log(f"cannot write {STATE_FILE}: {e}")
+    host, port = cfg.get("MQTT_HOST"), int(cfg.get("MQTT_PORT", 1883))
+    if not host:
+        return
+    try:
+        import paho.mqtt.client as mqtt
+
+        client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2,
+                             client_id=f"carcan-apt-upgrade-{socket.gethostname()}")
+        if cfg.get("MQTT_USER"):
+            client.username_pw_set(cfg["MQTT_USER"], cfg.get("MQTT_PASSWORD"))
+        client.connect(host, port, 30)
+        client.loop_start()
+        client.publish(STATE_TOPIC, json.dumps(state), qos=1, retain=True).wait_for_publish(10)
+        client.loop_stop()
+        client.disconnect()
+    except Exception as e:  # status reporting must never stop the upgrade
+        log(f"MQTT publish failed: {e}")
+
+
+def apt(*args):
+    cmd = ["apt-get", *APT_OPTS, *args]
+    log("$ " + " ".join(cmd))
+    for attempt in range(10):
+        r = subprocess.run(cmd, env=APT_ENV, capture_output=True, text=True)
+        if r.stdout:
+            log(r.stdout.rstrip())
+        if r.returncode == 0:
+            return r.stdout
+        err = r.stderr.strip()
+        log(err)
+        if "lock" in err.lower() and attempt < 9:  # e.g. the hourly apt update of rpi-mqtt-monitor
+            log("apt is busy, waiting 30 s")
+            time.sleep(30)
+            continue
+        raise RuntimeError(f"apt-get {args[-1]} failed: {err.splitlines()[-1] if err else r.returncode}")
+
+
+def main():
+    dry_run = cfg.get("CARCAN_APT_DRY_RUN") == "1"
+    LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
+    lock = open(LOCK_FILE, "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        log("another APT upgrade is already running")
+        return
+
+    state = {"state": "running", "started": now_iso(), "finished": None, "packages": None,
+             "reboot": False, "dry_run": dry_run, "message": "updating package lists"}
+    save_and_publish(state)
+    try:
+        apt("update")
+        packages = re.findall(r"^Inst (\S+)", apt("-s", "full-upgrade"), re.M)
+        state.update(packages=len(packages), message=f"installing {len(packages)} packages")
+        save_and_publish(state)
+        if not dry_run:
+            if packages:
+                apt("full-upgrade")
+            apt("autoremove", "--purge")
+            apt("clean")
+        reboot = (any(REBOOT_PACKAGES.match(p) for p in packages)
+                  or Path("/run/reboot-required").exists()
+                  or not Path("/lib/modules", os.uname().release).exists())
+        if dry_run:
+            message = f"dry run: {len(packages)} packages to upgrade" + (", reboot would follow" if reboot else "")
+        else:
+            message = f"{len(packages)} packages upgraded"
+        state.update(state="rebooting" if reboot and not dry_run else "done",
+                     finished=now_iso(), reboot=reboot, message=message)
+        save_and_publish(state)
+        log(message)
+    except Exception as e:
+        state.update(state="error", finished=now_iso(), message=str(e)[:250])
+        save_and_publish(state)
+        log(f"APT upgrade failed: {e}")
+        sys.exit(1)
+
+    if dry_run:
+        return
+    if reboot:
+        time.sleep(3)
+        subprocess.run(["systemctl", "reboot"], check=False)
+    else:
+        subprocess.run(["systemctl", "try-restart", "rpi-mqtt-monitor.service"], check=False)
+
+
+if __name__ == "__main__":
+    main()

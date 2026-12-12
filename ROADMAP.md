@@ -13,6 +13,7 @@
 - [x] Upload starts when Wi-Fi connects (NetworkManager dispatcher), 1-minute timer as fallback
 - [x] `install.sh` reproduces all of the above on a fresh card
 - [x] 64 GB card: 8 GB system + ~50 GB `/data` partition, cloned from the running system ([docs](docs/sd-card.md))
+- [x] "APT upgrade" button in Home Assistant: non-interactive upgrade, reboots when needed ([docs](docs/monitoring.md#apt-upgrade-button))
 
 ## Hardware
 

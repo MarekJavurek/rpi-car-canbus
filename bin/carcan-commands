@@ -1,0 +1,136 @@
+#!/opt/carcan/venv/bin/python
+"""Home Assistant controls for the Pi over MQTT.
+
+Adds an "APT upgrade" button (and an "APT upgrade status" sensor) to the Pi's
+device in Home Assistant - the same device rpi-mqtt-monitor creates, matched by
+the hostname. Pressing the button starts carcan-apt-upgrade.service, a separate
+systemd unit, so the upgrade keeps running even if this service restarts.
+"""
+
+import json
+import os
+import socket
+import subprocess
+import sys
+from pathlib import Path
+
+import paho.mqtt.client as mqtt
+
+ENV_FILE = os.environ.get("CARCAN_ENV_FILE", "/etc/carcan/carcan.env")
+HOST = socket.gethostname()
+AVAILABILITY_TOPIC = "carcan/commands/availability"
+PRESS_TOPIC = "carcan/apt_upgrade/press"
+STATE_TOPIC = "carcan/apt_upgrade/state"
+STATE_FILE = Path("/var/lib/carcan/apt_upgrade.json")
+UPGRADE_UNIT = "carcan-apt-upgrade.service"
+# same identifiers as rpi-mqtt-monitor -> the entities appear on that device
+DEVICE = {"identifiers": [HOST]}
+
+
+def load_config():
+    cfg = {}
+    try:
+        with open(ENV_FILE) as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith("#") and "=" in line:
+                    key, value = line.split("=", 1)
+                    cfg[key.strip()] = value.split(" #")[0].strip()
+    except FileNotFoundError:
+        pass
+    cfg.update({k: v for k, v in os.environ.items() if k.startswith(("MQTT_", "CARCAN_"))})
+    return cfg
+
+
+def log(msg):
+    print(msg, flush=True)
+
+
+def announce(client):
+    button = {
+        "name": "APT upgrade",
+        "unique_id": f"{HOST}_apt_upgrade",
+        "command_topic": PRESS_TOPIC,
+        "payload_press": "PRESS",
+        "availability_topic": AVAILABILITY_TOPIC,
+        "icon": "mdi:package-up",
+        "device": DEVICE,
+    }
+    sensor = {
+        "name": "APT upgrade status",
+        "unique_id": f"{HOST}_apt_upgrade_status",
+        "state_topic": STATE_TOPIC,
+        "value_template": "{{ value_json.state }}",
+        "json_attributes_topic": STATE_TOPIC,
+        "icon": "mdi:package-variant-closed",
+        "entity_category": "diagnostic",
+        "device": DEVICE,
+    }
+    client.publish(f"homeassistant/button/{HOST}_apt_upgrade/config", json.dumps(button), qos=1, retain=True)
+    client.publish(f"homeassistant/sensor/{HOST}_apt_upgrade_status/config", json.dumps(sensor), qos=1, retain=True)
+    client.publish(AVAILABILITY_TOPIC, "online", qos=1, retain=True)
+
+
+def publish_last_state(client):
+    """After a reboot started by an upgrade, turn "rebooting" into "done"."""
+    try:
+        state = json.loads(STATE_FILE.read_text())
+    except (OSError, ValueError):
+        state = {"state": "idle"}
+    if state.get("state") == "rebooting":
+        state["state"] = "done"
+        state["message"] = (state.get("message") or "upgraded") + ", rebooted"
+        try:
+            STATE_FILE.write_text(json.dumps(state))
+        except OSError:
+            pass
+    client.publish(STATE_TOPIC, json.dumps(state), qos=1, retain=True)
+
+
+def upgrade_running():
+    return subprocess.run(["systemctl", "is-active", "--quiet", UPGRADE_UNIT]).returncode == 0
+
+
+def on_connect(client, userdata, flags, reason_code, properties):
+    if reason_code.is_failure:
+        log(f"MQTT connection refused: {reason_code}")
+        return
+    announce(client)
+    if not upgrade_running():
+        publish_last_state(client)
+    client.subscribe([(PRESS_TOPIC, 1), ("homeassistant/status", 1)])
+    log("connected, APT upgrade button announced")
+
+
+def on_message(client, userdata, msg):
+    if msg.topic == "homeassistant/status":
+        if msg.payload == b"online":
+            announce(client)  # Home Assistant restarted
+        return
+    if msg.topic == PRESS_TOPIC and not msg.retain:
+        if upgrade_running():
+            log("APT upgrade already running, press ignored")
+            return
+        log("APT upgrade requested from Home Assistant")
+        subprocess.run(["systemctl", "start", "--no-block", UPGRADE_UNIT], check=False)
+
+
+def main():
+    cfg = load_config()
+    host, port = cfg.get("MQTT_HOST"), int(cfg.get("MQTT_PORT", 1883))
+    if not host:
+        sys.exit("MQTT_HOST is not set in " + ENV_FILE)
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"carcan-commands-{HOST}")
+    if cfg.get("MQTT_USER"):
+        client.username_pw_set(cfg["MQTT_USER"], cfg.get("MQTT_PASSWORD"))
+    client.will_set(AVAILABILITY_TOPIC, "offline", qos=1, retain=True)
+    client.reconnect_delay_set(1, 60)
+    client.on_connect = on_connect
+    client.on_message = on_message
+    # no clean disconnect on stop: the broker then publishes the "offline" will itself
+    client.connect_async(host, port, 60)
+    client.loop_forever(retry_first_connection=True)
+
+
+if __name__ == "__main__":
+    main()

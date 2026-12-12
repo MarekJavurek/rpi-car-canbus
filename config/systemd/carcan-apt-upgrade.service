@@ -1,0 +1,10 @@
+[Unit]
+Description=carcan: non-interactive APT upgrade (started from Home Assistant)
+Documentation=https://github.com/MarekJavurek/rpi-car-canbus
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/carcan/bin/carcan-apt-upgrade
+TimeoutStartSec=2h

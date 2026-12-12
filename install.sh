@@ -80,6 +80,9 @@ done
 systemctl daemon-reload
 # Recorders start on their own when can_powertrain / can_cluster appear (udev rule).
 systemctl enable --now carcan-upload.timer
+# APT upgrade button in Home Assistant (restart so a reinstall loads the new code)
+systemctl enable carcan-commands.service
+systemctl restart carcan-commands.service
 # start the upload as soon as a network connection comes up
 if [[ -d /etc/NetworkManager/dispatcher.d ]]; then
   install -m 0755 -o root -g root "$REPO_DIR/config/networkmanager/90-carcan-upload" /etc/NetworkManager/dispatcher.d/
